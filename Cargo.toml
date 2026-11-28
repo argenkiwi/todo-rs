@@ -2,7 +2,7 @@
 name = "todo"
 version = "0.1.0"
 edition = "2024"
-description = "A todo CLI built as a nodo graph."
+description = "A todo CLI built as an anda graph."
 
 [dependencies]
-nodo = { path = "../nodo" }
+anda = { git = "https://github.com/argenkiwi/anda" }

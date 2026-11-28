@@ -1,6 +1,6 @@
 # Program Specifications
 
-This program is a command-line todo list built as a [nodo](../nodo) graph. It demonstrates a graph driven by command-line arguments, side effects on a file, and explicit error paths.
+This program is a command-line todo list built as an [anda](https://github.com/argenkiwi/anda) graph. It demonstrates a graph driven by command-line arguments, side effects on a file, and explicit error paths.
 
 ## Usage
 

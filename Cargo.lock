@@ -3,12 +3,13 @@
 version = 4
 
 [[package]]
-name = "nodo"
+name = "anda"
 version = "0.1.0"
+source = "git+https://github.com/argenkiwi/anda#8d6d90d0d22572d76ba07d51c85b84e8792a074c"
 
 [[package]]
 name = "todo"
 version = "0.1.0"
 dependencies = [
- "nodo",
+ "anda",
 ]
