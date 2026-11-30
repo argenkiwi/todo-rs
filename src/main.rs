@@ -50,60 +50,94 @@ mod state;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anda::{BuildError, Exit, Graph, GraphBuilder};
+use anda::{Exit, Graph, Next, Routed};
 
 use add::{AddNode, AddOutcome};
 use delete::{DeleteNode, DeleteOutcome};
 use dispatch::{DispatchNode, DispatchOutcome};
 use edit::{EditNode, EditOutcome};
 use env::{Console, Store, SystemEnv};
-use list::ListNode;
+use list::{ListNode, ListOutcome};
 use load::{LoadNode, LoadOutcome};
 use parse::{ParseNode, ParseOutcome};
-use report::ReportNode;
+use report::{ReportNode, ReportOutcome};
 use save::{SaveNode, SaveOutcome};
 use state::State;
 
 /// Todo file used when `$TODO_FILE` isn't set.
 const DEFAULT_FILE: &str = "todo.txt";
 
-/// Declares the program: nodes and how their outcomes connect.
-fn todo_graph<E>() -> Result<Graph<State, E>, BuildError>
+/// Names of the nodes in the graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Id {
+    Parse,
+    Load,
+    Dispatch,
+    List,
+    Add,
+    Edit,
+    Delete,
+    Save,
+    Report,
+}
+
+/// Builds a node together with the router that says where each outcome goes.
+/// Outcomes routed to `Next::End` end the program: `ParseOutcome::Invalid`,
+/// `LoadOutcome::IoError`, `ListOutcome::Done`, `EditOutcome::NotFound`,
+/// `DeleteOutcome::NotFound`, `SaveOutcome::IoError`, `ReportOutcome::Done`.
+fn node<E>(id: Id) -> Routed<State, E, Id>
 where
     E: Console + Store + 'static,
 {
-    let mut g = GraphBuilder::new();
+    match id {
+        Id::Parse => Routed::new(ParseNode, |o| match o {
+            ParseOutcome::Parsed => Next::To(Id::Load),
+            ParseOutcome::Invalid => Next::End,
+        }),
+        Id::Load => Routed::new(LoadNode, |o| match o {
+            LoadOutcome::Loaded => Next::To(Id::Dispatch),
+            LoadOutcome::IoError => Next::End,
+        }),
+        Id::Dispatch => Routed::new(DispatchNode, |o| match o {
+            DispatchOutcome::List => Next::To(Id::List),
+            DispatchOutcome::Add => Next::To(Id::Add),
+            DispatchOutcome::Edit => Next::To(Id::Edit),
+            DispatchOutcome::Delete => Next::To(Id::Delete),
+        }),
+        Id::List => Routed::new(ListNode, |o| match o {
+            ListOutcome::Done => Next::End,
+        }),
+        Id::Add => Routed::new(AddNode, |o| match o {
+            AddOutcome::Done => Next::To(Id::Save),
+        }),
+        Id::Edit => Routed::new(EditNode, |o| match o {
+            EditOutcome::Done => Next::To(Id::Save),
+            EditOutcome::NotFound => Next::End,
+        }),
+        Id::Delete => Routed::new(DeleteNode, |o| match o {
+            DeleteOutcome::Done => Next::To(Id::Save),
+            DeleteOutcome::NotFound => Next::End,
+        }),
+        Id::Save => Routed::new(SaveNode, |o| match o {
+            SaveOutcome::Saved => Next::To(Id::Report),
+            SaveOutcome::IoError => Next::End,
+        }),
+        Id::Report => Routed::new(ReportNode, |o| match o {
+            ReportOutcome::Done => Next::End,
+        }),
+    }
+}
 
-    let parse = g.add("parse", ParseNode);
-    let load = g.add("load", LoadNode);
-    let dispatch = g.add("dispatch", DispatchNode);
-    let list = g.add("list", ListNode);
-    let add = g.add("add", AddNode);
-    let edit = g.add("edit", EditNode);
-    let delete = g.add("delete", DeleteNode);
-    let save = g.add("save", SaveNode);
-    let report = g.add("report", ReportNode);
-
-    g.on(parse, ParseOutcome::Parsed, load)
-        .on(load, LoadOutcome::Loaded, dispatch)
-        .on(dispatch, DispatchOutcome::List, list)
-        .on(dispatch, DispatchOutcome::Add, add)
-        .on(dispatch, DispatchOutcome::Edit, edit)
-        .on(dispatch, DispatchOutcome::Delete, delete)
-        .on(add, AddOutcome::Done, save)
-        .on(edit, EditOutcome::Done, save)
-        .on(delete, DeleteOutcome::Done, save)
-        .on(save, SaveOutcome::Saved, report)
-        // Unbound, so the program ends: ParseOutcome::Invalid,
-        // LoadOutcome::IoError, ListOutcome::Done, EditOutcome::NotFound,
-        // DeleteOutcome::NotFound, SaveOutcome::IoError, ReportOutcome::Done.
-        .entry(parse);
-
-    g.build()
+/// Declares the program: its entry node and the node factory.
+fn todo_graph<E>() -> Graph<State, E, Id>
+where
+    E: Console + Store + 'static,
+{
+    Graph::new(Id::Parse, node)
 }
 
 /// Success iff the program ended on a `Done` outcome.
-fn exit_code(exit: &Exit<State>) -> ExitCode {
+fn exit_code(exit: &Exit<State, Id>) -> ExitCode {
     if exit.outcome == "Done" {
         ExitCode::SUCCESS
     } else {
@@ -111,13 +145,13 @@ fn exit_code(exit: &Exit<State>) -> ExitCode {
     }
 }
 
-fn main() -> Result<ExitCode, BuildError> {
+fn main() -> ExitCode {
     let path =
         std::env::var_os("TODO_FILE").map_or_else(|| PathBuf::from(DEFAULT_FILE), PathBuf::from);
     let mut env = SystemEnv::new(path);
     let state = State::new(std::env::args().skip(1));
-    let exit = todo_graph()?.run(state, &mut env);
-    Ok(exit_code(&exit))
+    let exit = todo_graph().run(state, &mut env);
+    exit_code(&exit)
 }
 
 #[cfg(test)]
@@ -126,17 +160,18 @@ mod tests {
     use env::ScriptedEnv;
     use parse::USAGE;
 
-    fn run(args: &[&str], env: &mut ScriptedEnv) -> Exit<State> {
-        todo_graph()
-            .unwrap()
-            .run(State::new(args.iter().copied()), env)
+    fn run(args: &[&str], env: &mut ScriptedEnv) -> Exit<State, Id> {
+        todo_graph().run(State::new(args.iter().copied()), env)
     }
 
     #[test]
     fn add_saves_then_reports() {
         let mut env = ScriptedEnv::new(&["buy milk"]);
         let exit = run(&["add", "call", "mum"], &mut env);
-        assert_eq!((exit.last_node, exit.outcome.as_str()), ("report", "Done"));
+        assert_eq!(
+            (exit.last_node, exit.outcome.as_str()),
+            (Id::Report, "Done")
+        );
         assert_eq!(exit.steps, 6); // parse, load, dispatch, add, save, report
         assert_eq!(exit_code(&exit), ExitCode::SUCCESS);
         assert_eq!(env.todos, vec!["buy milk", "call mum"]);
@@ -148,7 +183,7 @@ mod tests {
     fn no_args_lists_without_saving() {
         let mut env = ScriptedEnv::new(&["a", "b"]);
         let exit = run(&[], &mut env);
-        assert_eq!((exit.last_node, exit.outcome.as_str()), ("list", "Done"));
+        assert_eq!((exit.last_node, exit.outcome.as_str()), (Id::List, "Done"));
         assert_eq!(exit_code(&exit), ExitCode::SUCCESS);
         assert_eq!(env.lines(), vec!["1. a", "2. b"]);
         assert_eq!(env.saves, 0);
@@ -176,7 +211,7 @@ mod tests {
         let exit = run(&["delete", "9"], &mut env);
         assert_eq!(
             (exit.last_node, exit.outcome.as_str()),
-            ("delete", "NotFound")
+            (Id::Delete, "NotFound")
         );
         assert_eq!(exit_code(&exit), ExitCode::FAILURE);
         assert_eq!(env.saves, 0);
@@ -189,7 +224,7 @@ mod tests {
         let exit = run(&["edit", "x", "y"], &mut env);
         assert_eq!(
             (exit.last_node, exit.outcome.as_str()),
-            ("parse", "Invalid")
+            (Id::Parse, "Invalid")
         );
         assert_eq!(exit_code(&exit), ExitCode::FAILURE);
         assert!(env.err.ends_with(&format!("{USAGE}\n")));
@@ -200,7 +235,10 @@ mod tests {
     fn unreadable_store_fails() {
         let mut env = ScriptedEnv::new(&["a"]).failing_load();
         let exit = run(&["list"], &mut env);
-        assert_eq!((exit.last_node, exit.outcome.as_str()), ("load", "IoError"));
+        assert_eq!(
+            (exit.last_node, exit.outcome.as_str()),
+            (Id::Load, "IoError")
+        );
         assert_eq!(exit_code(&exit), ExitCode::FAILURE);
         assert_eq!(env.out, "");
     }
@@ -209,7 +247,10 @@ mod tests {
     fn failed_save_reports_nothing_as_done() {
         let mut env = ScriptedEnv::new(&["a"]).failing_save();
         let exit = run(&["add", "b"], &mut env);
-        assert_eq!((exit.last_node, exit.outcome.as_str()), ("save", "IoError"));
+        assert_eq!(
+            (exit.last_node, exit.outcome.as_str()),
+            (Id::Save, "IoError")
+        );
         assert_eq!(exit_code(&exit), ExitCode::FAILURE);
         assert_eq!(env.todos, vec!["a"]);
         assert_eq!(env.out, "");
