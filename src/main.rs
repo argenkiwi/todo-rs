@@ -35,16 +35,9 @@
 //! Every successful end is a `Done` outcome (LIST, REPORT); every failure
 //! ends on a differently named one. [`exit_code`] relies on that.
 
-mod add;
-mod delete;
-mod dispatch;
-mod edit;
 mod env;
-mod list;
-mod load;
-mod parse;
-mod report;
-mod save;
+mod nodes;
+mod ports;
 mod state;
 
 use std::path::PathBuf;
@@ -52,16 +45,13 @@ use std::process::ExitCode;
 
 use anda::{Exit, Graph, Next, Routed};
 
-use add::{AddNode, AddOutcome};
-use delete::{DeleteNode, DeleteOutcome};
-use dispatch::{DispatchNode, DispatchOutcome};
-use edit::{EditNode, EditOutcome};
-use env::{Console, Store, SystemEnv};
-use list::{ListNode, ListOutcome};
-use load::{LoadNode, LoadOutcome};
-use parse::{ParseNode, ParseOutcome};
-use report::{ReportNode, ReportOutcome};
-use save::{SaveNode, SaveOutcome};
+use env::SystemEnv;
+use nodes::{
+    AddNode, AddOutcome, DeleteNode, DeleteOutcome, DispatchNode, DispatchOutcome, EditNode,
+    EditOutcome, ListNode, ListOutcome, LoadNode, LoadOutcome, ParseNode, ParseOutcome, ReportNode,
+    ReportOutcome, SaveNode, SaveOutcome,
+};
+use ports::{Console, Store};
 use state::State;
 
 /// Todo file used when `$TODO_FILE` isn't set.
@@ -158,7 +148,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use env::ScriptedEnv;
-    use parse::USAGE;
+    use nodes::USAGE;
 
     fn run(args: &[&str], env: &mut ScriptedEnv) -> Exit<State, Id> {
         todo_graph().run(State::new(args.iter().copied()), env)
